@@ -1,0 +1,69 @@
+"""The cheap pass: one walk over all frames, with arithmetic only. No model, no meaning.
+
+Each frame shrinks to 64x36 gray. Each pair of neighbours gives how much changed on average and how
+much changed in each of 16 x 9 blocks, so that a small change is not averaged away.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass
+
+import numpy as np
+
+W, H = 64, 36
+BLOCK = 4  # block side in small-frame pixels
+ROWS, COLS = H // BLOCK, W // BLOCK
+
+
+@dataclass
+class Pass:
+    """Row i of every array compares frame i with frame i + 1."""
+
+    fps: float
+    frames: int
+    mean: np.ndarray
+    blocks: np.ndarray  # shape (pairs, ROWS * COLS)
+
+
+def block_centre(index: int) -> tuple[float, float]:
+    """(x, y) of a block's centre, as fractions of the frame."""
+    y, x = divmod(int(index), COLS)
+    return (x + 0.5) / COLS, (y + 0.5) / ROWS
+
+
+def probe_fps(path: str) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate",
+         "-of", "json", path], capture_output=True, text=True, check=True).stdout
+    num, _, den = json.loads(out)["streams"][0]["avg_frame_rate"].partition("/")
+    return float(num) / float(den or 1)
+
+
+def walk(path: str) -> Pass:
+    process = subprocess.Popen(
+        ["ffmpeg", "-v", "error", "-i", path, "-an", "-fps_mode", "passthrough",
+         "-vf", f"scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"],
+        stdout=subprocess.PIPE)
+    mean, blocks = [], []
+    previous = None
+    size = W * H
+    frames = 0
+    while True:
+        raw = process.stdout.read(size)
+        if len(raw) < size:
+            break
+        frame = np.frombuffer(raw, dtype=np.uint8).reshape(H, W).astype(np.int16)
+        frames += 1
+        if previous is not None:
+            change = np.abs(frame - previous)
+            mean.append(float(change.mean()))
+            blocks.append(change.reshape(ROWS, BLOCK, COLS, BLOCK).mean(axis=(1, 3)).ravel().astype(np.float32))
+        previous = frame
+    process.stdout.close()
+    if process.wait() != 0:
+        raise RuntimeError(f"ffmpeg could not read {path}")
+    if frames < 2:
+        raise ValueError(f"{path} has fewer than two frames")
+    return Pass(probe_fps(path), frames, np.array(mean), np.array(blocks))
