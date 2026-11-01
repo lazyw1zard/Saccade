@@ -19,6 +19,7 @@ LEARN = 0.02  # how fast a filter learns its own noise, about 50 frames of memor
 Q_LEVEL, Q_SLOPE = 1e-3, 1e-4
 R_START, R_MIN = 0.01, 1e-3
 WARMUP = 10  # the first misses say nothing: the filter has not learned the video yet
+SCALE_FLOOR = 3.0  # sigmas; misses this small are noise whatever the video
 
 
 class Predictor:
@@ -99,8 +100,16 @@ def surprise_map(blocks: np.ndarray, grid: tuple[int, int] = (ROWS, COLS)) -> np
     return z
 
 
+def combine(whole: np.ndarray, local: np.ndarray) -> np.ndarray:
+    """Two scales on one axis: each in units of its own 99th percentile. Without this the many strong
+    local misses drown a weak change of the whole frame. The floor keeps a still video's noise from
+    being inflated into an event."""
+    return np.maximum(whole / max(float(np.percentile(whole, 99)), SCALE_FLOOR),
+                      local / max(float(np.percentile(local, 99)), SCALE_FLOOR))
+
+
 def score(mean: np.ndarray, blocks: np.ndarray) -> np.ndarray:
-    return np.maximum(np.abs(surprise(mean)), np.abs(surprise_map(blocks)).max(axis=1))
+    return combine(np.abs(surprise(mean)), np.abs(surprise_map(blocks)).max(axis=1))
 
 
 def pick(values: np.ndarray, fps: float, k: int, gap: float = 0.5) -> list[int]:

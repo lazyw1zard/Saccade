@@ -37,7 +37,7 @@ def sheet(path: str, moments: list[dict], out: Path) -> Path:
     for index, moment in enumerate(moments):
         x = (index % PAIRS_PER_ROW) * (2 * CELL_W + 8)
         y = (index // PAIRS_PER_ROW) * (CELL_H + LABEL)
-        draw.text((x + 2, y + 2), f"{moment['t']:.2f}s  {moment['kind']}  z={moment['surprise']:.0f}  area={moment['area']}", fill="black")
+        draw.text((x + 2, y + 2), f"{moment['t']:.2f}s  {moment['kind']}  s={moment['surprise']:.1f}  area={moment['area']}", fill="black")
         for offset, n in enumerate((moment["frame"] - 1, moment["frame"])):
             if n in frames:
                 canvas.paste(Image.fromarray(frames[n]), (x + offset * CELL_W, y + LABEL))
@@ -48,7 +48,7 @@ def sheet(path: str, moments: list[dict], out: Path) -> Path:
 def scan(path: str, k: int = 18, out_dir: str | None = None) -> dict:
     seen = signal.walk(path)
     z_map = np.abs(attention.surprise_map(seen.blocks))
-    scores = np.maximum(np.abs(attention.surprise(seen.mean)), z_map.max(axis=1))
+    scores = attention.combine(np.abs(attention.surprise(seen.mean)), z_map.max(axis=1))
     moments = []
     for i in attention.pick(scores, seen.fps, k):
         moments.append({

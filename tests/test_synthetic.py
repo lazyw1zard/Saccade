@@ -57,11 +57,19 @@ class Synthetic(unittest.TestCase):
             self.assertTrue(any(abs(p + 1 - onset) <= 2 for p in picks), f"{name} at frame {onset} not in {picks}")
 
     def test_faults_stand_above_steady_motion(self):
-        _, clean = self.scores(self.clean)
-        _, faulted = self.scores(self.faults)
-        calm = np.percentile(clean[30:], 99)
+        def misses(path):
+            seen = signal.walk(str(path))
+            return np.maximum(np.abs(attention.surprise(seen.mean)), np.abs(attention.surprise_map(seen.blocks)).max(axis=1))
+        calm = np.percentile(misses(self.clean)[30:], 99)
+        faulted = misses(self.faults)
         for onset in (FLASH, BOX, FREEZE):
             self.assertGreater(faulted[onset - 3:onset + 3].max(), calm)
+
+    def test_a_still_video_gets_no_inflated_events(self):
+        rng = np.random.default_rng(2)
+        whole = np.abs(rng.standard_normal(500)) * 0.5
+        local = np.abs(rng.standard_normal(500)) * 0.5
+        self.assertLess(attention.combine(whole, local).max(), 1.0)
 
     def test_pick_respects_budget_and_gap(self):
         values = np.zeros(300)
