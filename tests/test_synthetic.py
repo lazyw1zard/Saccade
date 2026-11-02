@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from saccade import attention, signal
+from saccade import attention, baseline, signal
 
 FPS = 30
 FLASH, BOX, FREEZE = 150, 300, 450
@@ -91,6 +91,39 @@ class Synthetic(unittest.TestCase):
         spike = np.full(400, 0.1)
         spike[200] = 6.0
         self.assertEqual(attention.kind(spike, 200), "spike")
+
+    def test_median_sees_a_burst_a_step_and_a_drop_exactly_where_they_are(self):
+        rng = np.random.default_rng(4)
+        calm = 2.0 + 0.1 * rng.standard_normal(300)
+        burst = calm.copy()
+        burst[150] = 20.0
+        self.assertEqual(int(baseline.median_score(burst, 30.0).argmax()), 150)
+        step = calm.copy()
+        step[150:] += 10.0
+        self.assertLessEqual(abs(int(baseline.median_score(step, 30.0).argmax()) - 150), 1)
+        drop = calm.copy()
+        drop[150:165] = 0.0
+        self.assertTrue(150 <= int(baseline.median_score(drop, 30.0).argmax()) < 165)
+
+    def test_median_is_calm_on_a_smooth_ramp(self):
+        ramp = np.linspace(1.0, 8.0, 500)
+        self.assertLess(baseline.median_score(ramp, 30.0)[40:-40].max(), 3.0)
+
+    def test_observers_track_a_ramp_better_with_a_slope(self):
+        ramp = np.exp(np.linspace(0.0, 3.0, 600))
+        self.assertLess(np.abs(baseline.alpha_beta(ramp)[200:]).mean(), np.abs(baseline.ema(ramp)[200:]).mean())
+
+    def test_walk_measures_the_histogram_for_every_pair(self):
+        seen = signal.walk(str(self.clean))
+        self.assertEqual(len(seen.histogram), len(seen.mean))
+        self.assertGreater(float(seen.histogram.max()), 0.0)
+
+    def test_removing_the_common_part_keeps_only_the_odd_block(self):
+        blocks = np.full((3, 10), 5.0)
+        blocks[1, 4] = 9.0
+        rest = baseline.without_common(blocks)
+        self.assertEqual(float(rest[1, 4]), 4.0)
+        self.assertEqual(float(rest.sum()), 4.0)
 
     def test_quiet_corner_stands_out_beside_a_busy_one(self):
         rng = np.random.default_rng(1)

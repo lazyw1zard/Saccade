@@ -25,6 +25,7 @@ class Pass:
     frames: int
     mean: np.ndarray
     blocks: np.ndarray  # shape (pairs, ROWS * COLS)
+    histogram: np.ndarray  # L1 distance of brightness histograms: moved content barely shifts it, replaced does
 
 
 def block_centre(index: int) -> tuple[float, float]:
@@ -46,24 +47,27 @@ def walk(path: str) -> Pass:
         ["ffmpeg", "-v", "error", "-i", path, "-an", "-fps_mode", "passthrough",
          "-vf", f"scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE)
-    mean, blocks = [], []
-    previous = None
+    mean, blocks, histogram = [], [], []
+    previous = previous_counts = None
     size = W * H
     frames = 0
     while True:
         raw = process.stdout.read(size)
         if len(raw) < size:
             break
-        frame = np.frombuffer(raw, dtype=np.uint8).reshape(H, W).astype(np.int16)
+        pixels = np.frombuffer(raw, dtype=np.uint8)
+        frame = pixels.reshape(H, W).astype(np.int16)
+        counts = np.bincount(pixels >> 3, minlength=32) / size
         frames += 1
         if previous is not None:
             change = np.abs(frame - previous)
             mean.append(float(change.mean()))
             blocks.append(change.reshape(ROWS, BLOCK, COLS, BLOCK).mean(axis=(1, 3)).ravel().astype(np.float32))
-        previous = frame
+            histogram.append(float(np.abs(counts - previous_counts).sum()))
+        previous, previous_counts = frame, counts
     process.stdout.close()
     if process.wait() != 0:
         raise RuntimeError(f"ffmpeg could not read {path}")
     if frames < 2:
         raise ValueError(f"{path} has fewer than two frames")
-    return Pass(probe_fps(path), frames, np.array(mean), np.array(blocks))
+    return Pass(probe_fps(path), frames, np.array(mean), np.array(blocks), np.array(histogram))
