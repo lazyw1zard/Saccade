@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tempfile
 from dataclasses import dataclass
 
 import numpy as np
@@ -45,10 +46,13 @@ def probe_fps(path: str) -> float:
 
 
 def walk(path: str) -> Pass:
+    # phone videos have variable frame rate and make ffmpeg complain about timestamps on every few frames;
+    # the frames are all there, so the complaints go to a file and are shown only if ffmpeg fails
+    log = tempfile.TemporaryFile()
     process = subprocess.Popen(
         ["ffmpeg", "-v", "error", "-i", path, "-an", "-fps_mode", "passthrough",
          "-vf", f"scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"],
-        stdout=subprocess.PIPE)
+        stdout=subprocess.PIPE, stderr=log)
     mean, blocks, histogram, histograms, thumbs = [], [], [], [], []
     previous = previous_counts = None
     size = W * H
@@ -70,8 +74,12 @@ def walk(path: str) -> Pass:
             histogram.append(float(np.abs(counts - previous_counts).sum()))
         previous, previous_counts = frame, counts
     process.stdout.close()
-    if process.wait() != 0:
-        raise RuntimeError(f"ffmpeg could not read {path}")
+    failed = process.wait() != 0
+    log.seek(0)
+    tail = log.read()[-2000:].decode("utf-8", "replace")
+    log.close()
+    if failed:
+        raise RuntimeError(f"ffmpeg could not read {path}: {tail}")
     if frames < 2:
         raise ValueError(f"{path} has fewer than two frames")
     return Pass(probe_fps(path), frames, np.array(mean), np.array(blocks), np.array(histogram), np.array(histograms),
