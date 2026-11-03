@@ -14,6 +14,7 @@ CUT_ABS = 0.3  # share of the histogram that must move for a cut
 CUT_REL = 4.0  # and that many times more than usual around it
 TRANSITION = 0.5  # seconds; jumps closer than this are one transition, and a flash must come back within it
 RETURN_SHARE = 0.3  # back to the old picture: closer to it than this share of the jump
+MOTION_ALLOWANCE = 1.5  # how far a moving picture may drift per frame and still count as come back
 SHORTEST_SPAN = 2  # seconds; a shorter stretch joins its neighbour (3 already swallowed 2-second camera moves)
 STILL, BUSY = 0.5, 6.0  # gray levels of mean change per frame
 FREEZE_MIN = 0.3  # seconds of no change at all, with motion on both sides
@@ -42,10 +43,21 @@ def transitions(seen: Pass) -> tuple[list[int], list[tuple[int, int]]]:
     for jump in jumps:  # one at a time: a flash next to a real cut must not merge with it
         if jump < resume:
             continue  # the way back out of a flash already counted
-        before = seen.histograms[jump - 1]
+        before, picture = seen.histograms[jump - 1], seen.thumbs[jump - 1]
         size = float(np.abs(seen.histograms[jump] - before).sum())
+        moved = max(float(np.abs(seen.thumbs[jump] - picture).mean()), 1.0)
+        usual = float(np.median(seen.mean[max(0, jump - 1 - window):jump - 1])) if jump > 1 else 0.0
         ahead = range(jump + 1, min(jump + 1 + window, len(seen.histograms)))
-        back = next((r for r in ahead if float(np.abs(seen.histograms[r] - before).sum()) < RETURN_SHARE * size), None)
+
+        def came_back(r: int) -> bool:
+            # the picture itself, not only its brightness: a cut between two shots alike in brightness would
+            # otherwise pass for a flash. While the camera moves it can only come back roughly: the allowance
+            # grows with the usual change per frame here and with the frames that passed
+            allowed = max(RETURN_SHARE * moved, MOTION_ALLOWANCE * usual * (r - jump + 1))
+            return (float(np.abs(seen.histograms[r] - before).sum()) < RETURN_SHARE * size
+                    and float(np.abs(seen.thumbs[r] - picture).mean()) < allowed)
+
+        back = next((r for r in ahead if came_back(r)), None)
         if back is not None:
             flashes.append((jump, back - 1))
             resume = back + 1

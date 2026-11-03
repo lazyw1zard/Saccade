@@ -27,6 +27,7 @@ class Pass:
     blocks: np.ndarray  # shape (pairs, ROWS * COLS)
     histogram: np.ndarray  # L1 distance of brightness histograms: moved content barely shifts it, replaced does
     histograms: np.ndarray  # shape (frames, 32): each frame's own, to compare across a gap
+    thumbs: np.ndarray  # shape (frames, ROWS * COLS): mean brightness per block, the picture itself, coarsely
 
 
 def block_centre(index: int) -> tuple[float, float]:
@@ -48,7 +49,7 @@ def walk(path: str) -> Pass:
         ["ffmpeg", "-v", "error", "-i", path, "-an", "-fps_mode", "passthrough",
          "-vf", f"scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE)
-    mean, blocks, histogram, histograms = [], [], [], []
+    mean, blocks, histogram, histograms, thumbs = [], [], [], [], []
     previous = previous_counts = None
     size = W * H
     frames = 0
@@ -60,6 +61,7 @@ def walk(path: str) -> Pass:
         frame = pixels.reshape(H, W).astype(np.int16)
         counts = np.bincount(pixels >> 3, minlength=32) / size
         histograms.append(counts.astype(np.float32))
+        thumbs.append(frame.reshape(ROWS, BLOCK, COLS, BLOCK).mean(axis=(1, 3)).ravel().astype(np.float32))
         frames += 1
         if previous is not None:
             change = np.abs(frame - previous)
@@ -72,4 +74,5 @@ def walk(path: str) -> Pass:
         raise RuntimeError(f"ffmpeg could not read {path}")
     if frames < 2:
         raise ValueError(f"{path} has fewer than two frames")
-    return Pass(probe_fps(path), frames, np.array(mean), np.array(blocks), np.array(histogram), np.array(histograms))
+    return Pass(probe_fps(path), frames, np.array(mean), np.array(blocks), np.array(histogram), np.array(histograms),
+                np.array(thumbs))

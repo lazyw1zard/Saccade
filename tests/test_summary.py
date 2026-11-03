@@ -87,6 +87,22 @@ class Summary(unittest.TestCase):
             self.assertEqual(flashes[0][0], 150)
             self.assertIn("на миг сменяется", summary.summarize(seen, [])["text"])
 
+    def test_a_mirrored_shot_after_black_is_a_cut_not_a_flash(self):
+        """Same brightness after the black frames, different picture: the histogram alone would call it a flash."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "mirror.mp4"
+            graph = (f"[0:v]split[a][b];[b]hflip[m];[a]trim=end_frame=152[first];[m]trim=start_frame=152,setpts=PTS-STARTPTS[second];"
+                     f"[first][second]concat=n=2:v=1:a=0,format=yuv420p,"
+                     f"drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='between(n,150,151)'[out]")
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate={FPS}:duration=10",
+                 "-filter_complex", graph, "-map", "[out]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", str(path)],
+                check=True)
+            cut_frames, flashes = summary.transitions(signal.walk(str(path)))
+            self.assertEqual(flashes, [], (cut_frames, flashes))
+            self.assertEqual(len(cut_frames), 1, (cut_frames, flashes))
+            self.assertAlmostEqual(cut_frames[0], 150, delta=2)
+
     def test_place_words(self):
         self.assertEqual(summary.place([0.1, 0.1]), "слева вверху")
         self.assertEqual(summary.place([0.5, 0.5]), "в центре")
