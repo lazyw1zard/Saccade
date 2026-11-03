@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 from saccade import summary, signal
 
 FPS = 30
@@ -57,6 +59,18 @@ class Summary(unittest.TestCase):
         text = summary.summarize(self.seen, [])["text"]
         self.assertIn("Склеек и переходов: 2", text)
         self.assertIn("без понимания", text)
+
+    def test_a_short_burst_in_a_still_shot_is_not_still(self):
+        from types import SimpleNamespace
+        change = np.full(150, 0.05)
+        change[107:125] = 1.5  # 0.6 s of motion inside 5 s of stillness
+        seen = SimpleNamespace(mean=change, fps=30.0, frames=151)
+        labels = summary.activity(seen)
+        self.assertTrue(any(label != "статика" and a <= 3.6 < b for a, b, label in labels), labels)
+        noisy = np.full(150, 0.05)
+        noisy[60] = 3.0  # one noisy frame alone does not make a second move
+        self.assertEqual([label for _, _, label in summary.activity(SimpleNamespace(mean=noisy, fps=30.0, frames=151))],
+                         ["статика"])
 
     def test_neighbouring_stretches_with_one_label_merge(self):
         labels = [label for _, _, label in summary.activity(self.seen)]

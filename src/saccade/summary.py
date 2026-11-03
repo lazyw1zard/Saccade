@@ -76,7 +76,10 @@ def cuts(seen: Pass) -> list[int]:
 def activity(seen: Pass) -> list[tuple[float, float, str]]:
     """Stretches of still, moving and busy, by the median change in each second; stretches under a second merge."""
     step = max(1, int(round(seen.fps)))
-    seconds = [float(np.median(seen.mean[i:i + step])) for i in range(0, len(seen.mean), step)]
+    # the strongest steady fifth of a second in each second: a median over the whole second hid a crash of
+    # 0.6 s inside "still" (04.11), while a single noisy frame still cannot make a second move
+    steady = _rolling_median(seen.mean, max(1, int(round(0.1 * seen.fps))))
+    seconds = [float(np.max(steady[i:i + step])) for i in range(0, len(seen.mean), step)]
     labels = ["статика" if s < STILL else "сильное движение" if s >= BUSY else "движение" for s in seconds]
     spans: list[list] = []
     for second, label in enumerate(labels):
