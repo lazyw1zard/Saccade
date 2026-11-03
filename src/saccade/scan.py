@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import attention, signal
+from . import attention, signal, summary
 
 CELL_W, CELL_H = 240, 135
 LABEL = 16
@@ -49,6 +49,9 @@ def scan(path: str, k: int = 18, out_dir: str | None = None) -> dict:
     seen = signal.walk(path)
     z_map = np.abs(attention.surprise_map(seen.blocks))
     scores = attention.combine(np.abs(attention.surprise(seen.mean)), z_map.max(axis=1))
+    # Cuts are reported in the summary already; spending looks on them would leave none for the unexpected.
+    for cut in summary.cuts(seen):
+        scores[max(0, cut - 4):cut + 3] = 0.0
     moments = []
     for i in attention.pick(scores, seen.fps, k):
         moments.append({
@@ -65,6 +68,7 @@ def scan(path: str, k: int = 18, out_dir: str | None = None) -> dict:
         "fps": round(seen.fps, 3),
         "seconds": round(seen.frames / seen.fps, 2),
         "moments": moments,
+        "summary": summary.summarize(seen, moments),
     }
     if out_dir:
         folder = Path(out_dir)

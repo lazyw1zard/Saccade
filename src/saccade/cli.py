@@ -15,10 +15,7 @@ def main() -> int:
     parser.add_argument("--out", help="папка для scan.json и sheet.png")
     args = parser.parse_args()
     result = scan(args.video, k=args.k, out_dir=args.out)
-    print(f"{result['frames']} кадров, {result['seconds']} с, {result['fps']} к/с")
-    for moment in result["moments"]:
-        print(f"{moment['t']:8.2f} с  {moment['kind']:5s}  сила {moment['surprise']:5.1f}  "
-              f"где {moment['where']}  площадь {moment['area']}")
+    print(result["summary"]["text"])
     if "sheet" in result:
         print(f"лист: {result['sheet']}")
     return 0

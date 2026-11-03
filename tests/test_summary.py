@@ -1,0 +1,78 @@
+"""The summary on clips whose timeline the test decides: a cut, a still stretch, a frozen stretch."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from saccade import summary, signal
+
+FPS = 30
+
+
+def clip(path: Path) -> None:
+    """10 s moving pattern, cut to 5 s of plain colour, cut back to 10 s of moving pattern frozen at 18-19 s."""
+    graph = (f"[0:v][1:v][2:v]concat=n=3:v=1:a=0,format=yuv420p,split[a][b];"
+             f"[a][b]freezeframes=first={18 * FPS}:last={19 * FPS - 1}:replace={18 * FPS}[out]")
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y",
+         "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate={FPS}:duration=10",
+         "-f", "lavfi", "-i", f"color=c=navy:size=320x180:rate={FPS}:duration=5",
+         "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate={FPS}:duration=10",
+         "-filter_complex", graph, "-map", "[out]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", str(path)],
+        check=True)
+
+
+class Summary(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.path = Path(cls.folder.name) / "timeline.mp4"
+        clip(cls.path)
+        cls.seen = signal.walk(str(cls.path))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def test_both_cuts_and_nothing_else(self):
+        times = [c / FPS for c in summary.cuts(self.seen)]
+        self.assertEqual(len(times), 2, times)
+        self.assertAlmostEqual(times[0], 10.0, delta=0.1)
+        self.assertAlmostEqual(times[1], 15.0, delta=0.1)
+
+    def test_the_plain_stretch_is_still(self):
+        spans = summary.activity(self.seen)
+        still = [s for s in spans if s[2] == "статика"]
+        self.assertTrue(any(a <= 11 and b >= 14 for a, b, _ in still), spans)
+        self.assertTrue(any(label != "статика" and a <= 2 for a, b, label in spans), spans)
+
+    def test_the_frozen_second_is_found_and_the_plain_one_is_not(self):
+        frozen = summary.freezes(self.seen, summary.cuts(self.seen))
+        self.assertEqual(len(frozen), 1, frozen)
+        self.assertAlmostEqual(frozen[0][0], 18.0, delta=0.1)
+        self.assertAlmostEqual(frozen[0][1], 19.0, delta=0.1)
+
+    def test_the_text_names_the_cuts_and_its_own_limits(self):
+        text = summary.summarize(self.seen, [])["text"]
+        self.assertIn("Склеек и переходов: 2", text)
+        self.assertIn("без понимания", text)
+
+    def test_neighbouring_stretches_with_one_label_merge(self):
+        labels = [label for _, _, label in summary.activity(self.seen)]
+        self.assertTrue(all(a != b for a, b in zip(labels, labels[1:])), labels)
+
+    def test_moments_skip_the_cuts(self):
+        from saccade.scan import scan
+        result = scan(str(self.path), k=6)
+        for moment in result["moments"]:
+            self.assertTrue(all(abs(moment["t"] - c) > 0.1 for c in result["summary"]["cuts"]), result["moments"])
+
+    def test_place_words(self):
+        self.assertEqual(summary.place([0.1, 0.1]), "слева вверху")
+        self.assertEqual(summary.place([0.5, 0.5]), "в центре")
+        self.assertEqual(summary.place([0.9, 0.5]), "справа посередине")
+
+
+if __name__ == "__main__":
+    unittest.main()
