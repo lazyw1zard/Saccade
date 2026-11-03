@@ -12,7 +12,8 @@ from .signal import Pass
 
 CUT_ABS = 0.3  # share of the histogram that must move for a cut
 CUT_REL = 4.0  # and that many times more than usual around it
-TRANSITION = 0.5  # seconds; jumps closer than this are one transition
+TRANSITION = 0.5  # seconds; jumps closer than this are one transition, and a flash must come back within it
+RETURN_SHARE = 0.3  # back to the old picture: closer to it than this share of the jump
 SHORTEST_SPAN = 2  # seconds; a shorter stretch joins its neighbour (3 already swallowed 2-second camera moves)
 STILL, BUSY = 0.5, 6.0  # gray levels of mean change per frame
 FREEZE_MIN = 0.3  # seconds of no change at all, with motion on both sides
@@ -24,17 +25,40 @@ def _rolling_median(y: np.ndarray, half: int) -> np.ndarray:
     return np.median(np.lib.stride_tricks.sliding_window_view(padded, 2 * half + 1), axis=1)
 
 
-def cuts(seen: Pass) -> list[int]:
-    """Frames where the content was replaced rather than moved: the brightness histogram jumps."""
+def transitions(seen: Pass) -> tuple[list[int], list[tuple[int, int]]]:
+    """Frames where the content was replaced rather than moved: the brightness histogram jumps.
+
+    A cut stays replaced. A flash comes back: within half a second the histogram returns close to the one
+    before the jump. So each jump is compared not with its neighbour but with the frame before it, across the
+    gap. Returns (cut frames, flashes as (first, last) frames).
+    """
     h = seen.histogram
     usual = _rolling_median(h, max(2, int(round(seen.fps))))
-    found: list[int] = []
-    merge = int(round(TRANSITION * seen.fps))
-    for i in np.flatnonzero((h >= CUT_ABS) & (h >= CUT_REL * np.maximum(usual, 0.02))):
-        # a fade through black fires at both ends: one transition, not two cuts
-        if h[i] == h[max(0, i - 3):i + 4].max() and (not found or i + 1 - found[-1] > merge):
-            found.append(int(i) + 1)
-    return found
+    window = int(round(TRANSITION * seen.fps))
+    jumps = [int(i) + 1 for i in np.flatnonzero((h >= CUT_ABS) & (h >= CUT_REL * np.maximum(usual, 0.02)))]
+    cut_frames: list[int] = []
+    flashes: list[tuple[int, int]] = []
+    resume, last_jump = 0, -window - 1
+    for jump in jumps:  # one at a time: a flash next to a real cut must not merge with it
+        if jump < resume:
+            continue  # the way back out of a flash already counted
+        before = seen.histograms[jump - 1]
+        size = float(np.abs(seen.histograms[jump] - before).sum())
+        ahead = range(jump + 1, min(jump + 1 + window, len(seen.histograms)))
+        back = next((r for r in ahead if float(np.abs(seen.histograms[r] - before).sum()) < RETURN_SHARE * size), None)
+        if back is not None:
+            flashes.append((jump, back - 1))
+            resume = back + 1
+            continue
+        # a fade fires on many frames in a row: counted from the last of them, it stays one transition however long
+        if jump - last_jump > window:
+            cut_frames.append(jump)
+        last_jump = jump
+    return cut_frames, flashes
+
+
+def cuts(seen: Pass) -> list[int]:
+    return transitions(seen)[0]
 
 
 def activity(seen: Pass) -> list[tuple[float, float, str]]:
@@ -97,7 +121,7 @@ def describe(moment: dict, cut_times: list[float]) -> str:
 
 
 def summarize(seen: Pass, moments: list[dict]) -> dict:
-    cut_frames = cuts(seen)
+    cut_frames, flash_frames = transitions(seen)
     cut_times = [round(c / seen.fps, 2) for c in cut_frames]
     seconds = seen.frames / seen.fps
     shots = np.diff([0.0, *cut_times, seconds])
@@ -112,6 +136,9 @@ def summarize(seen: Pass, moments: list[dict]) -> dict:
     if cut_times:
         shown = ", ".join(f"{c:.1f}" for c in cut_times[:30]) + (" …" if len(cut_times) > 30 else "")
         lines.append(f"Склейки, с: {shown}.")
+    if flash_frames:
+        lines.append("Картинка на миг сменяется и возвращается (вспышка, мелькание или сбой): "
+                     + ", ".join(f"{a / seen.fps:.1f} с ({b - a + 1} кадр.)" for a, b in flash_frames) + ".")
     if frozen:
         lines.append("Картинка замирает посреди движения (сбой или задуманная пауза): "
                      + ", ".join(f"{a:.1f}–{b:.1f} с" for a, b in frozen) + ".")
@@ -119,4 +146,5 @@ def summarize(seen: Pass, moments: list[dict]) -> dict:
         lines.append(f"Выбилось из обычного, кроме склеек ({len(moments)}): " + "; ".join(describe(m, cut_times) for m in moments) + ".")
     lines.append("Это измерения без понимания: что именно произошло, видно только на кадрах. "
                  "Ошибки без движения (наложенные подписи, неверный текст) здесь не видны.")
-    return {"cuts": cut_times, "activity": spans, "freezes": frozen, "text": "\n".join(lines)}
+    return {"cuts": cut_times, "flashes": [(round(a / seen.fps, 2), round((b + 1) / seen.fps, 2)) for a, b in flash_frames],
+            "activity": spans, "freezes": frozen, "text": "\n".join(lines)}

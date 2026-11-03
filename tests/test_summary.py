@@ -68,6 +68,25 @@ class Summary(unittest.TestCase):
         for moment in result["moments"]:
             self.assertTrue(all(abs(moment["t"] - c) > 0.1 for c in result["summary"]["cuts"]), result["moments"])
 
+    def test_a_flash_comes_back_and_is_not_a_cut(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "flash.mp4"
+            graph = (f"[0:v][1:v]concat=n=2:v=1:a=0,format=yuv420p,"
+                     f"drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='between(n,150,151)'[out]")
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y",
+                 "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate={FPS}:duration=10",
+                 "-f", "lavfi", "-i", f"smptebars=size=320x180:rate={FPS}:duration=10",
+                 "-filter_complex", graph, "-map", "[out]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", str(path)],
+                check=True)
+            seen = signal.walk(str(path))
+            cut_frames, flashes = summary.transitions(seen)
+            self.assertEqual(len(cut_frames), 1, (cut_frames, flashes))
+            self.assertAlmostEqual(cut_frames[0] / FPS, 10.0, delta=0.1)
+            self.assertEqual(len(flashes), 1, (cut_frames, flashes))
+            self.assertEqual(flashes[0][0], 150)
+            self.assertIn("на миг сменяется", summary.summarize(seen, [])["text"])
+
     def test_place_words(self):
         self.assertEqual(summary.place([0.1, 0.1]), "слева вверху")
         self.assertEqual(summary.place([0.5, 0.5]), "в центре")
