@@ -37,21 +37,38 @@ def block_centre(index: int) -> tuple[float, float]:
     return (x + 0.5) / COLS, (y + 0.5) / ROWS
 
 
+Region = tuple[float, float, float, float]
+
+
+def crop(roi: Region | None) -> str:
+    """Fractions in display coordinates, after FFmpeg's automatic rotation."""
+    if roi is None:
+        return ""
+    x, y, w, h = roi
+    if not (0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1
+            and x + w <= 1 and y + h <= 1):
+        raise ValueError("Область должна помещаться в кадр. Используй доли ширины и высоты от 0 до 1.")
+    return f"crop=iw*{w:.10f}:ih*{h:.10f}:iw*{x:.10f}:ih*{y:.10f}:exact=1,"
+
+
 def probe_fps(path: str) -> float:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate",
          "-of", "json", path], capture_output=True, text=True, check=True).stdout
     num, _, den = json.loads(out)["streams"][0]["avg_frame_rate"].partition("/")
+    if float(num) <= 0 or float(den or 1) <= 0:
+        raise ValueError("Не удалось определить частоту кадров.")
     return float(num) / float(den or 1)
 
 
-def walk(path: str) -> Pass:
+def walk(path: str, roi: Region | None = None) -> Pass:
     # phone videos have variable frame rate and make ffmpeg complain about timestamps on every few frames;
     # the frames are all there, so the complaints go to a file and are shown only if ffmpeg fails
+    region = crop(roi)
     log = tempfile.TemporaryFile()
     process = subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-i", path, "-an", "-fps_mode", "passthrough",
-         "-vf", f"scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"],
+        ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0:v:0", "-an", "-fps_mode", "passthrough",
+         "-vf", f"{region}scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE, stderr=log)
     mean, blocks, histogram, histograms, thumbs = [], [], [], [], []
     previous = previous_counts = None
